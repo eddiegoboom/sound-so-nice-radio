@@ -4,18 +4,24 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: "17 * * * *" # hourly
+    # GitHub often delays or skips scheduled runs, so the busiest period gets many extra chances.
+    # Times are UTC. The show airs Saturday 9-10 pm Toronto = Sunday 01:00-03:00 UTC (EDT/EST),
+    # and the recording needs to appear within 24 hours: Sunday and early Monday UTC cover that.
+    # Odd minutes (:07, :17...) avoid the top-of-the-hour crush when GitHub drops the most runs.
+    - cron: "17 * * * *"                    # baseline: every hour, all week
+    - cron: "7,17,27,37,47,57 1-23 * * 0"   # Sunday UTC: every 10 minutes
+    - cron: "7,17,27,37,47,57 0-5 * * 1"    # early Monday UTC: every 10 minutes
   workflow_dispatch: # "Run workflow" button in the Actions tab
 
 permissions:
-  contents: read
+  contents: write   # lets the job save the refreshed episode list back to the repo
   actions: read
   pages: write
   id-token: write
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false   # let a running deploy finish; a newer run simply deploys everything again
 
 jobs:
   deploy:
@@ -26,11 +32,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Refresh public/episodes.json from the archive folder. If the archive is
-      # down we keep the committed copy and still deploy the rest of the site.
+      # Refresh public/episodes.json from the archive folder (3 tries). If the archive can't be read the
+      # saved episode list is kept, and the file records whether the archive's files still respond,
+      # which the site uses to show a maintenance notice.
       - name: Fetch episode list
+        id: fetch
         run: python3 scripts/fetch_episodes.py
         continue-on-error: true
+
+      # The run stays green on purpose (so a CFRU outage doesn't send a failure email every 10 minutes),
+      # but this shows as a yellow warning on the run page.
+      - name: Warn if the archive could not be read
+        if: steps.fetch.outcome == 'failure'
+        run: echo "::warning title=CFRU archive not readable::Could not read archive.cfru.ca. The saved episode list was kept and deployed. See the 'Fetch episode list' step for details."
+
+      # Save the latest list into the repo so a later failed run can never lose an episode.
+      # (A push made with the built-in token does not start another run.)
+      - name: Save the episode list
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/episodes.json
+          if git diff --cached --quiet; then
+            echo "Episode list unchanged"
+          else
+            git commit -m "Update episode list"
+            git pull --rebase origin main || true
+            git push origin HEAD:main || echo "Could not push the updated list; it is still deployed this run"
+          fi
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v5

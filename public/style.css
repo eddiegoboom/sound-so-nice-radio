@@ -185,7 +185,7 @@ button:disabled { opacity: 0.4; cursor: default; }
 .btn-play:hover:not(:disabled) { filter: brightness(1.08); }
 .volume { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 10px; color: var(--panel-muted); font-size: 0.85rem; }
 .volume input { width: 140px; accent-color: var(--gold); }
-.share { display: flex; justify-content: center; margin-top: 12px; }
+.share { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
 .btn-share {
   background: transparent; color: var(--panel-text); border: 1px solid rgba(255, 255, 255, 0.28);
   border-radius: 3px; padding: 5px 14px; font-size: 0.85rem; font-variant-numeric: tabular-nums;
@@ -224,6 +224,23 @@ button:disabled { opacity: 0.4; cursor: default; }
 }
 .ep:hover { border-color: var(--text); }
 .ep[aria-current="true"] { border-color: var(--text); box-shadow: inset 6px 0 0 var(--gold); padding-left: 20px; }
+.playlist li { display: flex; gap: 8px; align-items: stretch; }
+.playlist li > .ep { flex: 1 1 auto; min-width: 0; width: auto; }
+.ep-dl {
+  flex: 0 0 52px; display: grid; place-items: center; text-decoration: none;
+  background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.ep-dl svg { width: 22px; height: 22px; fill: currentColor; }
+.ep-dl:hover { border-color: var(--text); }
+a.btn-share { display: inline-block; text-decoration: none; }
+.ep-dl.disabled, .btn-share.disabled { opacity: 0.4; cursor: not-allowed; pointer-events: none; }
+.archive-down .ep:not([aria-current="true"]) .ep-icon { opacity: 0.45; }
+.notice {
+  margin: 0 0 18px; padding: 14px 18px; border-radius: var(--radius); display: grid; gap: 4px;
+  background: #fff4d6; color: #3a2a00; border: 1px solid var(--gold); border-left-width: 6px;
+}
+.notice strong { font-family: var(--display); letter-spacing: 0.12em; text-transform: uppercase; font-size: 1.1rem; font-weight: normal; }
+@media (prefers-color-scheme: dark) { .notice { background: #2e2410; color: #f4efe6; } }
 .ep-icon { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--chip); color: var(--text); }
 .ep-icon svg { width: 20px; height: 20px; fill: currentColor; }
 .ep[aria-current="true"] .ep-icon { background: var(--gold); color: #141110; }

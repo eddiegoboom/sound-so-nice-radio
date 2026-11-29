@@ -20,6 +20,7 @@
     live_timezone: "America/Toronto",
     logo_url: "",
     default_hosts: "",
+    archive_notice: "The episode archive is temporarily unavailable, so episodes can't be played or downloaded right now. The list below is safe and will work again as soon as the archive is back.",
     default_in_show: "Feature, Hot In The Crates, Canadian Spotlight, DJ Mix",
     submit_text: "Are you an artist? Send us your music for a chance to be played on the show.",
     submit_email: "",
@@ -135,9 +136,13 @@
     }
   }
 
+  // "up" or "down", as last recorded by the build (the browser re-checks for itself too).
+  let archiveHint = "up";
+
   async function loadEpisodes() {
     try {
       const data = JSON.parse(await fetchText("episodes.json", { cache: "no-cache" }));
+      archiveHint = (data.archive && data.archive.status) === "down" ? "down" : "up";
       return Array.isArray(data.episodes) ? data.episodes : [];
     } catch (e) {
       console.warn("Could not load episodes.json", e);
@@ -332,6 +337,7 @@
 
   function applySettings(s) {
     document.title = s.site_title;
+    $("archive-notice-text").textContent = s.archive_notice;
     $("site-title").textContent = s.site_title;
     $("tagline").textContent = s.tagline;
 
@@ -520,6 +526,7 @@
   // ---------- player ----------
 
   const ICON_PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+  const ICON_DOWNLOAD = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v10.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6V3zM5 19h14v2H5z"/></svg>';
   const ICON_PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>';
 
   function setupPlayer(archived, liveEp) {
@@ -544,6 +551,27 @@
         .join(" · ");
 
     // Playlist rows (static icons only; all text goes through textContent)
+    // Archive episodes depend on archive.cfru.ca being reachable; the live stream (and any episode hosted
+    // elsewhere) does not.
+    const usesArchive = (ep) => !ep.live && ep.source === "archive";
+    let archiveDown = archiveHint === "down";
+    const rowLinks = []; // [{ a, href }] per row, so downloads can be switched off while the archive is down
+
+    // Links are switched off by removing href (a disabled link can't be followed, tabbed to or middle-clicked).
+    function setLink(a, href, enabled) {
+      if (enabled && href) {
+        a.setAttribute("href", href);
+        a.removeAttribute("aria-disabled");
+        a.removeAttribute("tabindex");
+        a.classList.remove("disabled");
+      } else {
+        a.removeAttribute("href");
+        a.setAttribute("aria-disabled", "true");
+        a.setAttribute("tabindex", "-1");
+        a.classList.add("disabled");
+      }
+    }
+
     const buttons = episodes.map((ep, i) => {
       const btn = el("button", { class: "ep", type: "button" },
         el("span", { class: "ep-icon" }),
@@ -558,9 +586,56 @@
         if (i === idx) togglePlay();
         else select(i, true);
       });
-      list.append(el("li", null, btn));
+      const li = el("li", null, btn);
+      if (!ep.live) {
+        // Cross-origin links can't force a download, so this opens the file in a new tab where it can be saved.
+        const dl = el("a", { class: "ep-dl", target: "_blank", rel: "noopener", download: ep.file, title: "Download", "aria-label": `Download ${ep.title}` });
+        dl.innerHTML = ICON_DOWNLOAD;
+        li.append(dl);
+        rowLinks[i] = { a: dl, href: ep.url, archive: usesArchive(ep) };
+        setLink(dl, ep.url, !(archiveDown && usesArchive(ep)));
+      }
+      list.append(li);
       return btn;
     });
+
+    // ----- archive availability -----
+    const canPlay = (ep) => !(archiveDown && usesArchive(ep));
+    const archiveMsg = "The episode archive is temporarily unavailable, so episodes can't be played or downloaded right now.";
+
+    // Play-type controls and downloads follow archiveDown. Never stops something that is already playing.
+    function refreshControls() {
+      const ep = episodes[idx];
+      const blocked = !!ep && !canPlay(ep);
+      $("b-play").disabled = blocked && audio.paused;
+      $("b-back").disabled = blocked && audio.paused;
+      $("b-fwd").disabled = blocked && audio.paused;
+      setLink($("b-download"), ep && !ep.live ? ep.url : "", !!ep && !blocked);
+      rowLinks.forEach((r) => r && setLink(r.a, r.href, !(archiveDown && r.archive)));
+    }
+    function setArchiveDown(down) {
+      if (down === archiveDown) return;
+      archiveDown = down;
+      $("archive-notice").hidden = !down;
+      document.body.classList.toggle("archive-down", down);
+      if (!down) showMessage("");
+      refreshControls();
+    }
+    $("archive-notice").hidden = !archiveDown;
+    document.body.classList.toggle("archive-down", archiveDown);
+
+    // Asks the browser to load the first bytes of the newest archive file. A real load (not a guess) tells us
+    // whether the archive responds right now, without needing CORS. No answer at all (some phones) = unchanged.
+    function probeArchive() {
+      const sample = archived.find((e) => e.source === "archive");
+      if (!sample) return;
+      const a = new Audio();
+      a.preload = "metadata";
+      const finish = (down) => { a.removeAttribute("src"); a.load(); setArchiveDown(down); };
+      a.addEventListener("loadedmetadata", () => finish(false), { once: true });
+      a.addEventListener("error", () => finish(true), { once: true });
+      a.src = sample.url;
+    }
 
     // ----- search & filters -----
     const filters = { q: "", host: "", guest: "", dj: "" };
@@ -664,6 +739,7 @@
         b.firstChild.innerHTML = i === idx && playing ? ICON_PAUSE : ICON_PLAY;
       });
       if ("mediaSession" in navigator) navigator.mediaSession.playbackState = playing ? "playing" : "paused";
+      refreshControls();
     }
 
     function showMessage(text, isError) {
@@ -723,11 +799,13 @@
       else pendingSeek = sec;
     }
 
+    let blockedNotice = false;
     function select(i, play, startAt) {
       if (i < 0 || i >= episodes.length) return;
       const ep = episodes[i];
       idx = i;
       pendingSeek = 0;
+      if (play && !canPlay(ep)) { play = false; blockedNotice = true; }
       ensureListed(i);
       if (audio.getAttribute("src") !== ep.url) {
         audio.src = ep.url;
@@ -737,7 +815,8 @@
         $("t-cur").textContent = "0:00";
         $("t-dur").textContent = "--:--";
       }
-      showMessage("");
+      showMessage(blockedNotice ? archiveMsg : "", blockedNotice);
+      blockedNotice = false;
       renderNowPlaying(ep);
       updateMediaSession(ep);
       buttons.forEach((b, n) => (n === i ? b.setAttribute("aria-current", "true") : b.removeAttribute("aria-current")));
@@ -746,6 +825,7 @@
       setPlayingUI(false);
       if (startAt) seekTo(startAt);
       if (play) audio.play().catch(() => {});
+      refreshControls();
     }
 
     function shareLink() {
@@ -764,6 +844,7 @@
 
     function togglePlay() {
       if (audio.paused) {
+        if (!canPlay(episodes[idx])) { showMessage(archiveMsg, true); return; }
         // Resuming the live stream should rejoin the live point, not replay what was buffered before pausing.
         if (episodes[idx] && episodes[idx].live && audio.readyState > 0) audio.load();
         audio.play().catch(() => {});
@@ -774,7 +855,7 @@
     $("b-play").addEventListener("click", togglePlay);
     $("b-prev").addEventListener("click", () => { const n = neighbor(-1); if (n >= 0) select(n, !audio.paused); });
     $("b-next").addEventListener("click", () => { const n = neighbor(1); if (n >= 0) select(n, !audio.paused); });
-    $("b-back").addEventListener("click", () => { audio.currentTime = Math.max(0, audio.currentTime - 15); });
+    $("b-back").addEventListener("click", () => { audio.currentTime = Math.max(0, audio.currentTime - 30); });
     $("b-fwd").addEventListener("click", () => {
       audio.currentTime = isFinite(audio.duration) ? Math.min(audio.duration, audio.currentTime + 30) : audio.currentTime + 30;
     });
@@ -807,15 +888,20 @@
       if (n >= 0) select(n, true);
       else setPlayingUI(false);
     });
-    audio.addEventListener("error", () => { if (audio.getAttribute("src")) showMessage(episodes[idx] && episodes[idx].live ? "Couldn't load the live stream right now." : "Sorry, this episode couldn't be loaded. Try another one.", true); });
+    audio.addEventListener("error", () => {
+      if (!audio.getAttribute("src")) return;
+      const live = episodes[idx] && episodes[idx].live;
+      showMessage(live ? "Couldn't load the live stream right now." : "Sorry, this episode couldn't be loaded. Try another one.", true);
+      if (!live) probeArchive(); // is it just this file, or is the whole archive down?
+    });
 
     if ("mediaSession" in navigator) {
       const set = (a, fn) => { try { navigator.mediaSession.setActionHandler(a, fn); } catch (e) { /* unsupported */ } };
-      set("play", () => audio.play().catch(() => {}));
+      set("play", () => togglePlay());
       set("pause", () => audio.pause());
       set("previoustrack", () => { const n = neighbor(-1); if (n >= 0) select(n, true); });
       set("nexttrack", () => { const n = neighbor(1); if (n >= 0) select(n, true); });
-      set("seekbackward", () => { audio.currentTime = Math.max(0, audio.currentTime - 15); });
+      set("seekbackward", () => { audio.currentTime = Math.max(0, audio.currentTime - 30); });
       set("seekforward", () => { audio.currentTime += 30; });
       set("seekto", (d) => { if (d.seekTime != null) audio.currentTime = d.seekTime; });
     }
@@ -827,10 +913,14 @@
     const hashT = parseTime((hashRest.map((p) => p.split("=")).find(([k]) => k === "t") || [])[1]);
     const fromHash = episodes.findIndex((e) => e.id === hashId);
     select(fromHash >= 0 ? fromHash : 0, false, fromHash >= 0 ? hashT : 0);
-    if (fromHash >= 0 && hashT) {
+    if (fromHash >= 0 && hashT && canPlay(episodes[idx])) {
       // Browsers usually block sound until the visitor interacts, so this may need one tap on Play.
       audio.play().catch(() => showMessage(`Press play to start at ${fmtClock(hashT)}.`));
     }
+
+    // Check the archive for real now, and keep re-checking every 2 minutes while it is marked down.
+    probeArchive();
+    setInterval(() => { if (archiveDown) probeArchive(); }, 120000);
   }
 
   // ---------- admin helper (?admin) ----------

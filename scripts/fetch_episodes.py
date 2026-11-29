@@ -5,19 +5,33 @@ Standard library only. Run by the GitHub Action on a schedule, or by hand:
 
     python scripts/fetch_episodes.py
 
-Exit codes: 0 = written, 1 = failed (existing episodes.json is left untouched).
+The episode list is never lost: if the archive can't be read, the existing episodes.json keeps its
+episodes and only records whether the archive's files still seem to be reachable ("up" or "down"),
+which the site uses to show a maintenance notice. episodes.json is only rewritten when the episodes
+or that status actually change, so repeated runs don't create noise.
+
+Exit codes:
+  0  archive read, list is current
+  2  archive could not be read AND its files look unreachable (status "down"); old list kept
+  3  archive listing could not be read but files still respond (status "up"); old list kept
+  1  nothing usable at all (no archive and no existing list); nothing written
 """
 import html
 import json
+import os
 import re
 import sys
+import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
 ARCHIVE_URL = "https://archive.cfru.ca/show/name/Sound%20So%20Nice/"
-OUT_FILE = Path(__file__).resolve().parent.parent / "public" / "episodes.json"
+OUT_FILE = Path(os.environ.get("EPISODES_OUT") or Path(__file__).resolve().parent.parent / "public" / "episodes.json")
+ATTEMPTS = 3          # tries to read the folder listing
+TIMEOUT = 20          # seconds per try
+WAIT = (8, 16)        # pause before the 2nd and 3rd try
 
 # e.g. "Sound So Nice-CFRU933.20261121.210000EST.mp3"
 NAME_RE = re.compile(r"\.(\d{8})\.(\d{6})([A-Za-z]{2,5})\.mp3$", re.IGNORECASE)
@@ -29,10 +43,40 @@ ROW_RE = re.compile(
 )
 
 
-def fetch(url):
+def fetch(url, timeout=TIMEOUT):
     req = urllib.request.Request(url, headers={"User-Agent": "SoundSoNiceSiteBuild/1.0"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
+
+
+def fetch_listing():
+    """The folder page, retried a couple of times. Returns (text, None) or (None, last error)."""
+    last = None
+    for n in range(ATTEMPTS):
+        try:
+            return fetch(ARCHIVE_URL), None
+        except Exception as exc:  # network error, HTTP error, timeout...
+            last = exc
+            print(f"WARN: attempt {n + 1}/{ATTEMPTS} reading {ARCHIVE_URL} failed: {exc}", file=sys.stderr)
+            if n < ATTEMPTS - 1:
+                time.sleep(WAIT[min(n, len(WAIT) - 1)])
+    return None, last
+
+
+def files_reachable(url):
+    """True if an actual mp3 can be fetched (first byte only). Used when the folder listing fails."""
+    for _ in range(2):
+        try:
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "SoundSoNiceSiteBuild/1.0", "Range": "bytes=0-0"}
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                if resp.status in (200, 206):
+                    return True
+        except Exception as exc:
+            print(f"WARN: probe of {url} failed: {exc}", file=sys.stderr)
+            time.sleep(3)
+    return False
 
 
 def parse_modified(text):
@@ -42,13 +86,7 @@ def parse_modified(text):
         return None
 
 
-def main():
-    try:
-        page = fetch(ARCHIVE_URL)
-    except Exception as exc:  # network error, HTTP error, timeout...
-        print(f"ERROR: could not read {ARCHIVE_URL}: {exc}", file=sys.stderr)
-        return 1
-
+def parse_episodes(page):
     episodes = []
     seen_ids = set()
     for href, size, modified in ROW_RE.findall(page):
@@ -84,21 +122,60 @@ def main():
                 "size": size,
             }
         )
-
-    if not episodes:
-        print("ERROR: no episodes found; leaving existing episodes.json alone", file=sys.stderr)
-        return 1
-
     episodes.sort(key=lambda e: (e["date"], e["time"], e["id"]), reverse=True)
+    return episodes
+
+
+def load_existing():
+    try:
+        return json.loads(OUT_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def now_iso():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def write_if_changed(old, episodes, status):
+    """Write episodes.json only if the episodes or the archive status differ from what is on disk."""
+    old_eps = (old or {}).get("episodes")
+    old_status = ((old or {}).get("archive") or {}).get("status")
+    if old is not None and old_eps == episodes and old_status == status:
+        print(f"No change ({len(episodes)} episodes, archive {status}); episodes.json left as is")
+        return
     payload = {
-        "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated": now_iso(),
         "source": ARCHIVE_URL,
+        "archive": {"status": status, "since": now_iso() if status != old_status else ((old or {}).get("archive") or {}).get("since", now_iso())},
         "episodes": episodes,
     }
     OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
     OUT_FILE.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    print(f"Wrote {len(episodes)} episodes to {OUT_FILE}")
-    return 0
+    print(f"Wrote {len(episodes)} episodes to {OUT_FILE} (archive {status})")
+
+
+def main():
+    old = load_existing()
+    page, err = fetch_listing()
+
+    if page is not None:
+        episodes = parse_episodes(page)
+        if not episodes:
+            print("ERROR: the archive page loaded but no episodes were found; keeping the existing list", file=sys.stderr)
+            return 3 if old and old.get("episodes") else 1
+        write_if_changed(old, episodes, "up")
+        return 0
+
+    print(f"ERROR: could not read {ARCHIVE_URL}: {err}", file=sys.stderr)
+    known = (old or {}).get("episodes") or []
+    if not known:
+        return 1  # nothing to fall back on
+
+    # Keep every episode we already know about. Just record whether the files themselves still respond.
+    up = files_reachable(known[0]["url"])
+    write_if_changed(old, known, "up" if up else "down")
+    return 3 if up else 2
 
 
 if __name__ == "__main__":

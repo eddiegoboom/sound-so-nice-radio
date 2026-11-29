@@ -6,21 +6,35 @@ A one-page static site. A player lists every episode found in the CFRU archive f
 public/                  <- the website (this folder is what gets published)
   index.html style.css app.js
   config.js              <- paste your Google Sheet links here
-  episodes.json          <- list of archive files (auto-refreshed hourly)
+  episodes.json          <- list of archive files (auto-refreshed, most often right after the show)
   content/*.csv          <- built-in defaults / templates for the sheet tabs
 scripts/fetch_episodes.py  <- reads the archive folder, writes episodes.json
-.github/workflows/pages.yml <- hourly build + deploy to GitHub Pages
+.github/workflows/pages.yml <- scheduled build + deploy to GitHub Pages
 ```
 
 ## How it works
 
-1. **Every hour** a GitHub Action reads <https://archive.cfru.ca/show/name/Sound%20So%20Nice/>, writes `episodes.json`, and deploys the site. New files appear automatically, with the default title "2026-11-21 - Live".
+1. **On a schedule** a GitHub Action reads <https://archive.cfru.ca/show/name/Sound%20So%20Nice/>, writes `episodes.json`, and deploys the site. New files appear automatically, with the default title "2026-11-21 - Live". The schedule is hourly all week, plus **every 10 minutes from Saturday evening through early Monday (UTC Sunday and Monday morning)** so the new episode shows up quickly after the show. GitHub sometimes delays or skips scheduled runs, which is why the busy window has so many.
 2. **When a visitor loads the page**, it reads your Google Sheet live and layers titles/themes/hosts/guests/descriptions on top of the archive files. Sheet edits show up on the next page load (Google may cache published sheets for a few minutes).
 3. If the sheet is unreachable the site falls back to the last copy the browser saw, then to `public/content/*.csv`.
 
 ## Search and filters
 
 Above the episode list, visitors can search (title, theme, hosts, guests, DJ mix, description, date) and filter by **Host**, **Guest** and **DJ mix**. The dropdowns fill themselves from whatever names appear in the sheet, and a dropdown is hidden if nobody is listed for it yet. Clicking a name chip on the now-playing panel filters to that person. Previous/next and auto-advance follow the filtered list.
+
+## When the archive is down
+
+The recordings live on CFRU's `archive.cfru.ca`, which we don't control. The job reads the folder with 3 tries; if it still can't, it **keeps the saved episode list** (the list is saved back into the repo after every successful read, so an outage can never remove an episode) and records whether the archive's files respond. The run shows a yellow warning on the Actions page (it stays green so an outage doesn't send an email every 10 minutes).
+
+On the site, a **Maintenance notice** appears at the top and playing and downloading are switched off for archive episodes (the list, details and the live stream stay usable). The browser also checks the archive itself on every page load, and again every 2 minutes while it is marked down, so the notice clears by itself as soon as the archive answers. Change the wording with the `archive_notice` row in Settings.
+
+## Player controls
+
+The back and forward buttons skip **30 seconds** each (also from the lock screen / headphone controls on phones).
+
+## Downloading episodes
+
+Each episode has a download button in the list and under the player ("Download episode"). The audio is hosted on CFRU's server, and browsers don't let one site force a download from another, so the button opens the file in a new tab, where the browser's own download/save option (or right-click > Save audio as) saves it.
 
 ## Latest episode and long lists
 
@@ -104,6 +118,7 @@ Under each episode's title the site shows `Hosts: … · Mix by: … (mix themes
 | `live_timezone` | Time zone for those times (default `America/Toronto`, so daylight saving is handled) |
 | `about` | Optional longer "About" section near the bottom. Blank = hidden |
 | `logo_url` | Optional. Blank uses the bundled vector logo, `public/assets/logo.svg` |
+| `archive_notice` | Wording of the maintenance notice shown while the CFRU archive is unavailable |
 | `default_hosts` | Hosts used for any episode that doesn't list its own |
 | `default_in_show` | "In this show" items used for any episode whose `in_this_show` is blank. Built-in default: `Feature, Hot In The Crates, Canadian Spotlight, DJ Mix` |
 | `submit_email` | Email address for artist submissions. Shows an "Email us your track" button that opens a pre-filled message. Blank = no email button |

@@ -21,6 +21,11 @@
   </header>
 
   <main class="wrap">
+    <div id="archive-notice" class="notice" role="status" hidden>
+      <strong>Maintenance notice</strong>
+      <span id="archive-notice-text"></span>
+    </div>
+
     <section id="player" class="card player" aria-labelledby="np-title">
       <p id="np-live" class="live-badge" hidden><span class="dot" aria-hidden="true"></span> Live now</p>
       <p id="np-badge" class="badge" hidden>Latest episode</p>
@@ -43,7 +48,7 @@
           <button id="b-prev" class="btn-icon" type="button" aria-label="Previous episode (newer)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h2v12H6zM9.5 12 18 6v12z"/></svg>
           </button>
-          <button id="b-back" class="btn-text not-live" type="button" aria-label="Back 15 seconds">&minus;15s</button>
+          <button id="b-back" class="btn-text not-live" type="button" aria-label="Back 30 seconds">&minus;30s</button>
           <button id="b-play" class="btn-play" type="button" aria-label="Play">
             <svg id="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
             <svg id="i-pause" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
@@ -60,6 +65,7 @@
         </label>
         <div class="share not-live">
           <button id="b-share" class="btn-share" type="button">Copy link at <span id="share-time">0:00</span></button>
+          <a id="b-download" class="btn-share" target="_blank" rel="noopener">Download episode</a>
         </div>
         <p id="player-msg" class="msg" role="status" hidden></p>
       </div>
