@@ -665,37 +665,43 @@
       $("b-next").disabled = neighbor(1) < 0;
     }
 
-    // Only the first PAGE matching episodes are listed; "Show more" reveals PAGE more.
-    const PAGE = 10;
-    let limit = PAGE;
+    // The list scrolls inside a box about 10 episodes tall.
+    const VISIBLE = 10;
+    const listEl = $("playlist");
 
-    function applyFilters(keepLimit) {
-      if (keepLimit !== true) limit = PAGE;
+    function sizeList() {
+      const rows = [...listEl.children].filter((li) => !li.hidden);
+      if (rows.length <= VISIBLE) { listEl.style.maxHeight = ""; return; }
+      const top = rows[0].offsetTop;
+      const last = rows[VISIBLE - 1];
+      listEl.style.maxHeight = last.offsetTop + last.offsetHeight - top + 2 + "px";
+    }
+    window.addEventListener("resize", sizeList);
+    window.addEventListener("load", sizeList);
+
+    function applyFilters() {
       let matched = 0;
       buttons.forEach((b, i) => {
         const ok = matches(episodes[i]);
         if (ok) matched++;
-        b.parentElement.hidden = !ok || matched > limit;
+        b.parentElement.hidden = !ok;
       });
-      const listed = Math.min(matched, limit);
       const active = filters.q || filters.host || filters.guest || filters.dj;
       $("f-clear").hidden = !active;
       $("pl-status").textContent = !matched ? "No episodes match your search."
-        : active ? `Showing ${listed} of ${matched} matching episodes.`
-        : matched > listed ? `Showing ${listed} of ${matched} episodes.` : "";
-      const more = $("pl-more");
-      more.hidden = matched <= listed;
-      more.textContent = `Show ${Math.min(PAGE, matched - listed)} more`;
+        : active ? `${matched} matching episode${matched === 1 ? "" : "s"}.` : "";
+      listEl.scrollTop = 0;
+      sizeList();
       updateNav();
     }
 
-    $("pl-more").addEventListener("click", () => { limit += PAGE; applyFilters(true); });
-
-    // Make sure the selected episode is in the visible part of the list.
+    // Keep the selected episode in view inside the scrolling list (without moving the page).
     function ensureListed(i) {
-      let rank = 0;
-      for (let n = 0; n <= i; n++) if (matches(episodes[n])) rank++;
-      if (matches(episodes[i]) && rank > limit) { limit = rank; applyFilters(true); }
+      const li = buttons[i] && buttons[i].parentElement;
+      if (!li || li.hidden) return;
+      const t = li.offsetTop;
+      if (t < listEl.scrollTop) listEl.scrollTop = t;
+      else if (t + li.offsetHeight > listEl.scrollTop + listEl.clientHeight) listEl.scrollTop = t + li.offsetHeight - listEl.clientHeight;
     }
 
     function syncFilterUI() {

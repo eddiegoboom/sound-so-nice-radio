@@ -214,7 +214,7 @@ button:disabled { opacity: 0.4; cursor: default; }
 .filters .btn-text { height: 44px; padding: 0 14px; border-radius: var(--radius); display: inline-grid; place-items: center; }
 
 /* ---------- Playlist ---------- */
-.playlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.playlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; align-content: start; position: relative; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
 .ep {
   display: grid; grid-template-columns: 40px 1fr; gap: 12px; align-items: center;
   width: 100%; text-align: left;
