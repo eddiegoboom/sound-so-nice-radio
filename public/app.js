@@ -732,8 +732,9 @@
     }
 
     function setPlayingUI(playing) {
-      $("i-play").hidden = playing;
-      $("i-pause").hidden = !playing;
+      // SVG elements have no .hidden property, so toggle the attribute directly.
+      $("i-play").toggleAttribute("hidden", playing);
+      $("i-pause").toggleAttribute("hidden", !playing);
       $("b-play").setAttribute("aria-label", playing ? "Pause" : "Play");
       buttons.forEach((b, i) => {
         b.firstChild.innerHTML = i === idx && playing ? ICON_PAUSE : ICON_PLAY;
